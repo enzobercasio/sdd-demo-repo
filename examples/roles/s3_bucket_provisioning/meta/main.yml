@@ -1,0 +1,26 @@
+---
+# NOTE — deviation from CLAUDE.md's literal "Required Code Patterns" example:
+# CLAUDE.md's Role meta/main.yml pattern shows spec_id/spec_version as plain
+# galaxy_info keys. Both ansible-core's RoleMetadata parser and ansible-lint's
+# production-profile schema[meta] check (additionalProperties: false, and
+# non-skippable — no noqa can waive it) reject any key outside the fixed
+# Galaxy schema, at both the top level and inside galaxy_info. galaxy_tags
+# (meta-no-tags rule) further requires lowercase letters/digits only, so
+# colons/dots/uppercase are not permitted either. Traceability is therefore
+# encoded as a single lowercase-alnum tag plus the human-readable description
+# field, and remains authoritative in this comment and in the spec itself.
+# See specs/AUTO-2026-0100 §7 Approvals -> Deviations table for this
+# documented deviation.
+galaxy_info:
+  role_name: s3_bucket_provisioning
+  description: "Implements AUTO-2026-0100 (spec_version 1.2) — S3 Bucket Provisioning"
+  author: cloud-platform@company.com
+  license: internal
+  min_ansible_version: "2.16"
+  galaxy_tags:
+    - "auto20260100"
+  platforms:
+    - name: EL
+      versions: ["8", "9"]
+
+dependencies: []

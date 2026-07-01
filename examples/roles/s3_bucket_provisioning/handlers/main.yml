@@ -1,0 +1,8 @@
+---
+# handlers/main.yml — examples/roles/s3_bucket_provisioning
+#
+# No handlers required. This role provisions an S3 bucket via a single
+# idempotent amazon.aws.s3_bucket task; there is no service to restart or
+# reload as a result of any state change (spec §2 Scope explicitly excludes
+# bucket policy/ACL and content management, which are the kinds of changes
+# that would typically warrant a notify: here).

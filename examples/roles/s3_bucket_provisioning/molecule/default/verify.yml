@@ -1,0 +1,128 @@
+---
+# Verify — default scenario. Independently re-queries the moto mock (does
+# not merely trust the role's own internal assertion) to confirm REQ-1,
+# REQ-2, REQ-3, and the spec §5 idempotency criterion.
+#
+# HERMETIC MOCK CAVEAT: these assertions run against moto's emulation of
+# amazon.aws.s3_bucket_info, empirically confirmed (2026-07-01) to return
+# the same bucket_tagging / bucket_versioning shape as real AWS for this
+# call pattern. See molecule.yml for full fidelity notes and scope limits.
+- name: Verify — default scenario (REQ-1, REQ-2, REQ-3, idempotency)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spec_id: "AUTO-2026-0100"
+    s3_bucket_provisioning_bucket_name: "molecule-default-bucket"
+    s3_bucket_provisioning_aws_region: "us-east-1"
+    s3_bucket_provisioning_required_tags:
+      spec_id: "AUTO-2026-0100"
+      managed_by: "ansible"
+      team: "aws"
+      environment: "dev"
+      created_by: "molecule-default-scenario"
+  module_defaults:
+    group/aws:
+      access_key: "molecule-test-fake-access-key"
+      secret_key: "molecule-test-fake-secret-key"
+      region: "us-east-1"
+  tasks:
+    - name: Load moto endpoint recorded by prepare.yml
+      ansible.builtin.slurp:
+        src: /tmp/s3_bucket_provisioning_molecule_default_moto_endpoint.txt
+      register: s3_bucket_provisioning_moto_endpoint_raw
+
+    - name: Set moto endpoint fact for this play
+      ansible.builtin.set_fact:
+        s3_bucket_provisioning_moto_endpoint: "{{ s3_bucket_provisioning_moto_endpoint_raw.content | b64decode | trim }}"
+
+    - name: Independently query bucket state via amazon.aws.s3_bucket_info
+      amazon.aws.s3_bucket_info:
+        name: "{{ s3_bucket_provisioning_bucket_name }}"
+        region: "{{ s3_bucket_provisioning_aws_region }}"
+        endpoint_url: "{{ s3_bucket_provisioning_moto_endpoint }}"
+        bucket_facts:
+          bucket_tagging: true
+          bucket_versioning: true
+      register: s3_bucket_provisioning_verify_query
+
+    - name: Extract the matching bucket record
+      ansible.builtin.set_fact:
+        s3_bucket_provisioning_verified_bucket: >-
+          {{ (s3_bucket_provisioning_verify_query.buckets | default([]))
+             | selectattr('name', 'equalto', s3_bucket_provisioning_bucket_name)
+             | list
+             | first
+             | default({}) }}
+
+    - name: Verify REQ-1 — bucket exists in the requested region
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_verified_bucket.name is defined
+          - s3_bucket_provisioning_verified_bucket.name == s3_bucket_provisioning_bucket_name
+        fail_msg: >-
+          REQ-1 violation: bucket '{{ s3_bucket_provisioning_bucket_name }}'
+          was not found via amazon.aws.s3_bucket_info after converge — see
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-1 / §5.
+        success_msg: "REQ-1 satisfied — bucket exists and was found by s3_bucket_info"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-1"
+
+    - name: Verify REQ-2 — all five required tags present with correct values
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging is defined
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.spec_id | default('') == s3_bucket_provisioning_required_tags.spec_id
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.managed_by | default('') == s3_bucket_provisioning_required_tags.managed_by
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.team | default('') == s3_bucket_provisioning_required_tags.team
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.environment | default('') == s3_bucket_provisioning_required_tags.environment
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.created_by | default('') == s3_bucket_provisioning_required_tags.created_by
+        fail_msg: >-
+          REQ-2 violation: bucket_tagging does not show all five required
+          tags with correct values. Got:
+          {{ s3_bucket_provisioning_verified_bucket.bucket_tagging | default('undefined') }}.
+          See specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-2 / §5.
+        success_msg: "REQ-2 satisfied — all five required tags present with correct values"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-2"
+
+    - name: Verify REQ-3 — versioning is Enabled
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_verified_bucket.bucket_versioning is defined
+          - s3_bucket_provisioning_verified_bucket.bucket_versioning.Status | default('') == 'Enabled'
+        fail_msg: >-
+          REQ-3 violation: bucket_versioning.Status is
+          '{{ s3_bucket_provisioning_verified_bucket.bucket_versioning.Status | default("undefined") }}',
+          expected 'Enabled'. See
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-3 / §5.
+        success_msg: "REQ-3 satisfied — versioning reported as Enabled"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-3"
+
+    - name: Load last-converge changed state (populated by the SECOND converge run)
+      ansible.builtin.slurp:
+        src: /tmp/s3_bucket_provisioning_molecule_default_last_changed.txt
+      register: s3_bucket_provisioning_last_changed_raw
+
+    - name: Verify idempotency (spec §5 last bullet) — second identical run reports no changes
+      vars:
+        s3_bucket_provisioning_last_converge_changed_str: "{{ s3_bucket_provisioning_last_changed_raw.content | b64decode | trim }}"
+        s3_bucket_provisioning_last_converge_changed_bool: "{{ s3_bucket_provisioning_last_converge_changed_str | bool }}"
+      ansible.builtin.assert:
+        that:
+          - not s3_bucket_provisioning_last_converge_changed_bool
+        fail_msg: >-
+          Idempotency violation: re-running the role with identical inputs
+          against an already-provisioned, already-compliant bucket reported
+          changed={{ s3_bucket_provisioning_last_converge_changed_str }}
+          instead of no changes. See
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §5 (idempotency
+          acceptance criterion).
+        success_msg: "Idempotency satisfied — second identical converge reported zero changes"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:idempotency"

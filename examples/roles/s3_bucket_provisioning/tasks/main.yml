@@ -1,0 +1,202 @@
+---
+# tasks/main.yml — examples/roles/s3_bucket_provisioning
+# Implements specs/AUTO-2026-0100-s3-bucket-provisioning.md
+
+- name: REQ-6 — Validate bucket_name and aws_region are non-empty before any AWS API call
+  ansible.builtin.assert:
+    that:
+      - s3_bucket_provisioning_bucket_name | length > 0
+      - s3_bucket_provisioning_aws_region | length > 0
+    fail_msg: >-
+      REQ-6 violation: s3_bucket_provisioning_bucket_name and
+      s3_bucket_provisioning_aws_region must both be non-empty. See
+      specs/AUTO-2026-0100 §3 REQ-6.
+    success_msg: "REQ-6 — bucket_name and aws_region are present"
+  tags:
+    - req:REQ-6
+
+- name: REQ-5 — Check whether the bucket already exists
+  amazon.aws.s3_bucket_info:
+    name: "{{ s3_bucket_provisioning_bucket_name }}"
+    region: "{{ s3_bucket_provisioning_aws_region }}"
+    bucket_facts:
+      bucket_tagging: true
+  register: s3_bucket_provisioning_existing_info
+  failed_when: false
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Build the list of buckets matching the target name
+  ansible.builtin.set_fact:
+    s3_bucket_provisioning_matching_buckets: >-
+      {{ (s3_bucket_provisioning_existing_info.buckets | default([]))
+         | selectattr('name', 'equalto', s3_bucket_provisioning_bucket_name)
+         | list }}
+  when: s3_bucket_provisioning_existing_info is succeeded
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Record pre-existing bucket state when a match was found
+  ansible.builtin.set_fact:
+    s3_bucket_provisioning_existing_bucket: "{{ s3_bucket_provisioning_matching_buckets | first }}"
+  when:
+    - s3_bucket_provisioning_matching_buckets is defined
+    - s3_bucket_provisioning_matching_buckets | length > 0
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Compute required tag set and any conflicts with existing bucket tags
+  ansible.builtin.set_fact:
+    s3_bucket_provisioning_required_tags:
+      spec_id: "{{ s3_bucket_provisioning_spec_id }}"
+      managed_by: "{{ s3_bucket_provisioning_managed_by }}"
+      team: "{{ s3_bucket_provisioning_team }}"
+      environment: "{{ s3_bucket_provisioning_environment }}"
+      created_by: "{{ s3_bucket_provisioning_created_by }}"
+    s3_bucket_provisioning_existing_tags: >-
+      {{ s3_bucket_provisioning_existing_bucket.bucket_tagging | default({}) }}
+  when: s3_bucket_provisioning_existing_bucket is defined
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Identify conflicting tags between required set and existing bucket
+  ansible.builtin.set_fact:
+    # A required tag "conflicts" when the existing bucket already carries
+    # that tag key with a different value. Missing keys and matching
+    # values are not conflicts (re-running against an already-compliant
+    # bucket must stay a no-op — spec §5 idempotency criterion).
+    s3_bucket_provisioning_conflicting_tags: >-
+      {%- set conflicts = [] -%}
+      {%- for key, value in s3_bucket_provisioning_required_tags.items() -%}
+        {%- if key in s3_bucket_provisioning_existing_tags and s3_bucket_provisioning_existing_tags[key] != value -%}
+          {%- set _ = conflicts.append(key) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ conflicts }}
+  when: s3_bucket_provisioning_existing_bucket is defined
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Fail if pre-existing bucket has conflicting required tags
+  ansible.builtin.fail:
+    msg: >-
+      REQ-5 violation: bucket
+      '{{ s3_bucket_provisioning_bucket_name }}' already exists with tags
+      that conflict with the required tag set
+      {{ s3_bucket_provisioning_required_tags }}. Existing tags:
+      {{ s3_bucket_provisioning_existing_tags }}. Refusing to overwrite; no
+      tag-modifying API call has been made. See specs/AUTO-2026-0100 §3 REQ-5.
+  when:
+    - s3_bucket_provisioning_existing_bucket is defined
+    - s3_bucket_provisioning_conflicting_tags | length > 0
+  tags:
+    - req:REQ-5
+
+- name: REQ-5 — Report dry-run outcome for tag conflict check
+  ansible.builtin.debug:
+    msg: >-
+      DRY RUN: bucket '{{ s3_bucket_provisioning_bucket_name }}'
+      pre-flight tag conflict check passed (or bucket does not yet exist).
+      No AWS API calls that create/modify resources will be made.
+  when: s3_bucket_provisioning_dry_run | bool
+  tags:
+    - req:infra
+
+- name: REQ-1 — Report intended bucket creation in dry-run mode
+  ansible.builtin.debug:
+    msg: >-
+      DRY RUN: would create bucket
+      '{{ s3_bucket_provisioning_bucket_name }}' in
+      '{{ s3_bucket_provisioning_aws_region }}' with versioning enabled and
+      tags spec_id={{ s3_bucket_provisioning_spec_id }},
+      managed_by={{ s3_bucket_provisioning_managed_by }},
+      team={{ s3_bucket_provisioning_team }},
+      environment={{ s3_bucket_provisioning_environment }},
+      created_by={{ s3_bucket_provisioning_created_by }}.
+  when: s3_bucket_provisioning_dry_run | bool
+  tags:
+    - req:REQ-1
+
+- name: REQ-1 / REQ-2 / REQ-3 — Create, tag, and verify the bucket (partial-effect risk)
+  # Bucket creation and tag application happen together via the tags:
+  # parameter on the same amazon.aws.s3_bucket call (REQ-AWS-11), but the
+  # subsequent AWS-side verification read is a separate API call that can
+  # fail independently of creation succeeding (spec §6 failure mode:
+  # "Tagging API call fails after bucket creation succeeds"). Wrapped in
+  # block/rescue per REQ-I4 so a verification failure is reported clearly
+  # rather than left as a silent, unverified, possibly non-compliant bucket.
+  when: not (s3_bucket_provisioning_dry_run | bool)
+  block:
+    - name: REQ-1 / REQ-2 / REQ-3 — Create bucket with required tags and versioning
+      amazon.aws.s3_bucket:
+        name: "{{ s3_bucket_provisioning_bucket_name }}"
+        region: "{{ s3_bucket_provisioning_aws_region }}"
+        state: present
+        versioning: true
+        tags:
+          spec_id: "{{ s3_bucket_provisioning_spec_id }}"
+          managed_by: "{{ s3_bucket_provisioning_managed_by }}"
+          team: "{{ s3_bucket_provisioning_team }}"
+          environment: "{{ s3_bucket_provisioning_environment }}"
+          created_by: "{{ s3_bucket_provisioning_created_by }}"
+      register: s3_bucket_provisioning_create_result
+      tags:
+        - req:REQ-1
+        - req:REQ-2
+        - req:REQ-3
+
+    - name: REQ-1 / REQ-2 / REQ-3 — Verify bucket state matches intent
+      amazon.aws.s3_bucket_info:
+        name: "{{ s3_bucket_provisioning_bucket_name }}"
+        region: "{{ s3_bucket_provisioning_aws_region }}"
+        bucket_facts:
+          bucket_tagging: true
+          bucket_versioning: true
+      register: s3_bucket_provisioning_verify_info
+      tags:
+        - req:REQ-1
+        - req:REQ-2
+        - req:REQ-3
+
+    - name: REQ-1 / REQ-2 / REQ-3 — Assert post-creation state matches spec acceptance criteria
+      vars:
+        s3_bucket_provisioning_verified_bucket: >-
+          {{ (s3_bucket_provisioning_verify_info.buckets | default([]))
+             | selectattr('name', 'equalto', s3_bucket_provisioning_bucket_name)
+             | list
+             | first
+             | default({}) }}
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_verified_bucket.name is defined
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.spec_id | default('') == s3_bucket_provisioning_spec_id
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.managed_by | default('') == s3_bucket_provisioning_managed_by
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.team | default('') == s3_bucket_provisioning_team
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.environment | default('') == s3_bucket_provisioning_environment
+          - s3_bucket_provisioning_verified_bucket.bucket_tagging.created_by | default('') == s3_bucket_provisioning_created_by
+          - s3_bucket_provisioning_verified_bucket.bucket_versioning.Status | default('') == 'Enabled'
+        fail_msg: >-
+          Post-creation verification failed for
+          '{{ s3_bucket_provisioning_bucket_name }}': bucket, tags, or
+          versioning do not match spec §5 acceptance criteria for
+          REQ-1/REQ-2/REQ-3.
+        success_msg: "REQ-1 / REQ-2 / REQ-3 — bucket exists with required tags and versioning enabled"
+      tags:
+        - req:REQ-1
+        - req:REQ-2
+        - req:REQ-3
+  rescue:
+    - name: REQ-1 / REQ-2 / REQ-3 — Report creation or verification failure clearly
+      ansible.builtin.fail:
+        msg: >-
+          Bucket creation or post-creation verification failed for
+          '{{ s3_bucket_provisioning_bucket_name }}' in
+          '{{ s3_bucket_provisioning_aws_region }}'. If the bucket was
+          created but tagging/verification failed, it may now exist in a
+          non-compliant state (spec §6 failure mode, REQ-2). No automatic
+          rollback is performed (out of scope, spec §2) — an operator on
+          the cloud-platform team must inspect and remediate manually.
+      tags:
+        - req:REQ-1
+        - req:REQ-2
+        - req:REQ-3

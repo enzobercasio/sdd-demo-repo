@@ -1,0 +1,49 @@
+---
+# Molecule scenario: tag-conflict
+# Covers: REQ-5 (negative) for AUTO-2026-0100.
+#
+# HERMETIC / MOCKED — same moto[server] approach and fidelity caveats as
+# ../default/molecule.yml. In particular, this scenario specifically
+# exercises the amazon.aws.s3_bucket_info bucket_tagging return shape in
+# the pre-flight conflict-detection path — the exact code path affected by
+# the previously-fixed real bug. Empirically confirmed (2026-07-01) against
+# moto[server] 5.2.2: a pre-seeded bucket with a conflicting tag value is
+# correctly surfaced via bucket_tagging and the role's pre-flight check
+# correctly detects and fails on it before any amazon.aws.s3_bucket call.
+# See ../default/molecule.yml for the full fidelity-scope notes.
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+driver:
+  name: delegated
+platforms:
+  - name: localhost
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      callbacks_enabled: ansible.posix.profile_tasks
+  inventory:
+    host_vars:
+      localhost:
+        ansible_connection: local
+        # Force module execution into the SAME Python environment that is
+        # running ansible-playbook/molecule (see ../test-requirements.txt)
+        # rather than letting Ansible's interpreter auto-discovery pick a
+        # different system Python.
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  env:
+    ANSIBLE_ROLES_PATH: "../../.."
+scenario:
+  test_sequence:
+    - dependency
+    - syntax
+    - prepare
+    - converge
+    - verify
+    - cleanup
+    - destroy
+verifier:
+  name: ansible

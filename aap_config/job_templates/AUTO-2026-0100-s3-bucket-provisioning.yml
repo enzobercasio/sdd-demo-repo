@@ -1,0 +1,111 @@
+---
+# Auto-generated from AUTO-2026-0100 v1.2 by cac-author
+# Source spec: specs/AUTO-2026-0100-s3-bucket-provisioning.md
+# DO NOT edit survey fields here without updating spec §4 and
+# examples/roles/s3_bucket_provisioning/defaults/main.yml in lockstep (REQ-A2).
+#
+# Credentials: AWS credentials are NEVER a survey field (REQ-AWS-1,
+# TEAM-AWS-overrides.md). They are supplied exclusively via the AAP
+# "Amazon Web Services" credential type, attached below under
+# `credentials:`, which injects AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
+# AWS_SESSION_TOKEN as environment variables at job-run time.
+#
+# PLACEHOLDER TO CONFIRM: the credential name below
+# ("AWS Cloud Platform Credential") is a placeholder pending confirmation
+# against the real credential object name registered in your AAP instance.
+# Update before applying to a live controller.
+
+controller_templates:
+  - name: "S3 Bucket Provisioning (dev)"
+    description: "Provision a single tagged, versioned S3 bucket in dev per AUTO-2026-0100"
+    job_type: run
+    inventory: "localhost"
+    project: "AWS Automation Project"
+    playbook: "examples/playbooks/s3_bucket_provisioning.yml"
+    credentials:
+      # AAP "Amazon Web Services" credential type — REQ-AWS-1.
+      # PLACEHOLDER — confirm against actual credential object name in AAP.
+      - "AWS Cloud Platform Credential"
+    execution_environment: "ee-supported-rhel9"
+    verbosity: 1
+    # REQ-A5 — this playbook targets only the local control node (it calls
+    # the AWS API directly and manages no remote managed hosts), but the
+    # limit is still set explicitly rather than left to implicitly resolve
+    # against `all`, per the spirit of REQ-A5.
+    limit: "localhost"
+    ask_limit_on_launch: false
+    ask_variables_on_launch: false
+    survey_enabled: true
+    survey_spec:
+      name: "AUTO-2026-0100 Survey"
+      description: "Survey fields for S3 Bucket Provisioning (dev). Source: spec §4."
+      spec:
+        # REQ-1 / REQ-6 (spec §4) — required, no safe default in
+        # defaults/main.yml (empty string, validated non-empty at play start).
+        #
+        # NOTE — deliberate UX/logic asymmetry, do not "simplify" this away:
+        # REQ-4 (S3 bucket-naming-rule validation) was REMOVED from the
+        # playbook itself in spec v1.1 — the role no longer enforces S3
+        # naming rules (lowercase, no underscores/uppercase) at task level.
+        # This survey field nonetheless enforces min/max length (3-63 chars,
+        # the length bound of S3's naming rules) as a UX nicety at the AAP
+        # launch-form layer only, per explicit product decision for this
+        # generation. This means the survey will block some inputs
+        # (e.g. bucket names outside 3-63 chars) that the playbook itself
+        # would silently accept if launched another way (direct
+        # ansible-playbook / API-triggered job launch bypassing this
+        # survey). This is a known, intentional asymmetry — see
+        # specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 (REQ-4 removal
+        # note) and §4 Inputs (bucket_name validation column) before
+        # changing or removing this constraint.
+        - question_name: "Bucket Name"
+          question_description: >-
+            Name of the S3 bucket to create. Must follow S3 naming rules:
+            lowercase letters, numbers, and hyphens only (no underscores or
+            uppercase characters), 3-63 characters long. Length is enforced
+            by this survey field (min/max below); the lowercase/no-underscore
+            character rules are NOT enforced by this survey or by the
+            playbook (REQ-4 was removed in spec v1.1) — follow the naming
+            convention manually.
+          variable: "s3_bucket_provisioning_bucket_name"
+          type: text
+          required: true
+          default: ""
+          min: 3
+          max: 63
+        # REQ-1 / REQ-6 (spec §4) — required, no safe default.
+        - question_name: "AWS Region"
+          question_description: >-
+            AWS region to create the bucket in (e.g. us-east-1). Must be a
+            valid AWS region string.
+          variable: "s3_bucket_provisioning_aws_region"
+          type: text
+          required: true
+          default: ""
+        # REQ-2 (spec §4) — optional, default "dev"; must be "dev" for this
+        # spec version (spec targets dev only, §2 Scope).
+        - question_name: "Environment"
+          question_description: >-
+            Target environment tag. Must be "dev" for this spec version —
+            spec AUTO-2026-0100 targets the dev environment only.
+          variable: "s3_bucket_provisioning_environment"
+          type: text
+          required: false
+          default: "dev"
+        # spec §4 — optional, default false. Boolean survey fields must use
+        # multiplechoice with explicit true/false choices, never type text.
+        - question_name: "Dry Run"
+          question_description: >-
+            Preview only; no AWS API calls that create or modify resources
+            are made when true. Read-only pre-flight lookups still run.
+          variable: "s3_bucket_provisioning_dry_run"
+          type: multiplechoice
+          required: false
+          default: "false"
+          choices: "true\nfalse"
+
+        # s3_bucket_provisioning_created_by is intentionally NOT a survey
+        # field. Per spec §4 and defaults/main.yml, it is sourced
+        # automatically from the AAP job template context
+        # (tower_job_template_name) at job-run time to populate the
+        # created_by tag (REQ-AWS-10). Do not add it here.

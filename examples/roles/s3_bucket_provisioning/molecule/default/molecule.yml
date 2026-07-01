@@ -1,0 +1,97 @@
+---
+# Molecule scenario: default
+# Covers: REQ-1, REQ-2, REQ-3 (positive), and the spec §5 idempotency
+# acceptance criterion, for AUTO-2026-0100.
+#
+# ============================================================================
+# HERMETIC / MOCKED TEST SUITE — READ BEFORE TRUSTING A GREEN RUN
+# ============================================================================
+# This scenario runs entirely against `moto[server]` (an in-memory fake AWS
+# HTTP endpoint), NOT real AWS. No AWS credentials, network access to AWS,
+# or billable resources are used or required.
+#
+# This is a deliberate trade-off, made explicitly by the user: real-AWS
+# testing would create actual billable S3 buckets and require live AWS
+# credentials wired into CI, which was ruled out. In exchange, this suite is
+# free and CI-safe, but has REDUCED FIDELITY to real AWS behavior. A green
+# run here is evidence the role's Ansible logic (conditionals, tag-diffing,
+# fact-shape consumption, block/rescue control flow) is correct — it is NOT
+# proof the role works against real AWS end-to-end.
+#
+# Empirical fidelity check performed 2026-07-01 (test-author agent) using
+# moto[server] 5.2.2 + ansible-core 2.21.1 + amazon.aws 11.4.0, by running
+# this role's actual tasks/main.yml against a live ThreadedMotoServer:
+#   - CONFIRMED: amazon.aws.s3_bucket_info with
+#     bucket_facts: {bucket_tagging: true, bucket_versioning: true} returns
+#     bucket_tagging as a flat {key: value} dict and bucket_versioning with
+#     a .Status field, against moto — identical to the real-AWS shape. This
+#     is the exact shape whose absence caused the earlier real bug
+#     (missing bucket_facts:, wrong .tags/.versioning key access), so this
+#     mocked suite WOULD catch a regression of that specific bug.
+#   - CONFIRMED: amazon.aws.s3_bucket idempotency (changed: false on an
+#     identical second apply) reproduces correctly against moto.
+#   - CONFIRMED: the role's own REQ-1/REQ-2/REQ-3 assertion task and REQ-5
+#     pre-flight conflict-detection task both pass/fail correctly when
+#     exercised live against moto.
+#   - NO FIDELITY GAP FOUND for the specific surface this spec's
+#     acceptance criteria exercise (bucket creation, the 5 required tags,
+#     versioning status, idempotent re-apply, pre-existing-tag-conflict
+#     detection).
+#   - NOT verified / out of scope for this check: bucket policy, ACLs,
+#     encryption, object-lock, cross-region replication, IAM interactions,
+#     eventual-consistency timing, and AWS-side error codes/messages for
+#     failure modes not exercised by this spec (e.g. real BucketAlreadyExists
+#     collision semantics across accounts, throttling/retry behavior). Do
+#     not assume this suite validates those areas.
+#
+# A real-AWS smoke test (disposable test account, uniquely-named bucket,
+# manual or gated-CI run) is still recommended before relying on this role
+# for a first production-adjacent rollout, and after any amazon.aws
+# collection major-version bump. This Molecule suite does not replace that.
+#
+# EE NOTE: this scenario requires moto[server]/boto3/botocore installed in
+# the SAME Python environment that runs `molecule`/`ansible-playbook` (see
+# ../test-requirements.txt). The standard EE image referenced in this repo's
+# .vscode/settings.json does not bundle moto by default. Either install
+# ../test-requirements.txt into a custom EE build used only for testing, or
+# run this scenario outside the EE (locally / in CI) using a plain Python
+# venv with those requirements installed — do not assume the production EE
+# image alone is sufficient to run this suite.
+# ============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+driver:
+  name: delegated
+platforms:
+  - name: localhost
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      callbacks_enabled: ansible.posix.profile_tasks
+  inventory:
+    host_vars:
+      localhost:
+        ansible_connection: local
+        # Force module execution into the SAME Python environment that is
+        # running ansible-playbook/molecule (see ../test-requirements.txt)
+        # rather than letting Ansible's interpreter auto-discovery pick a
+        # system Python that lacks moto/boto3/botocore installed.
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  env:
+    ANSIBLE_ROLES_PATH: "../../.."
+scenario:
+  test_sequence:
+    - dependency
+    - syntax
+    - prepare
+    - converge
+    - converge
+    - verify
+    - cleanup
+    - destroy
+verifier:
+  name: ansible

@@ -1,0 +1,32 @@
+---
+# Cleanup — stop the hermetic moto mock server started by prepare.yml and
+# remove scenario-local state/fact files. No real AWS resources exist to
+# clean up in this hermetic scenario.
+- name: Cleanup — stop moto mock AWS server (tag-conflict scenario)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spec_id: "AUTO-2026-0100"
+    s3_bucket_provisioning_molecule_state_file: "/tmp/s3_bucket_provisioning_molecule_tagconflict_moto.json"
+  tags:
+    - "spec:AUTO-2026-0100"
+  tasks:
+    - name: Stop moto mock AWS server
+      ansible.builtin.command:
+        cmd: >-
+          python3 {{ playbook_dir }}/../moto_server_ctl.py stop
+          {{ s3_bucket_provisioning_molecule_state_file }}
+      changed_when: true
+      failed_when: false
+
+    - name: Remove scenario-local fact files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /tmp/s3_bucket_provisioning_molecule_tagconflict_moto_endpoint.txt
+        - /tmp/s3_bucket_provisioning_molecule_tagconflict_result.json
+        - /tmp/s3_bucket_provisioning_molecule_tagconflict_moto.json
+      loop_control:
+        label: "{{ item }}"

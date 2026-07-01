@@ -1,0 +1,36 @@
+---
+- name: "[AUTO-2026-0100] Provision an S3 bucket with required tags and versioning"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  # No become: — this playbook calls the AWS API from the execution
+  # environment using AAP-injected credentials (REQ-AWS-1); it does not
+  # manage state on a remote target host, so no privilege escalation applies.
+  vars:
+    spec_id: "AUTO-2026-0100"
+    spec_version: "1.2"
+  tags:
+    - "spec:AUTO-2026-0100"
+  pre_tasks:
+    - name: REQ-UNI-40 — Emit session-start audit record
+      ansible.builtin.debug:
+        msg: >-
+          Starting {{ spec_id }} v{{ spec_version }} —
+          bucket={{ s3_bucket_provisioning_bucket_name | default('unset') }},
+          region={{ s3_bucket_provisioning_aws_region | default('unset') }},
+          dry_run={{ s3_bucket_provisioning_dry_run | default(false) }},
+          by={{ ansible_user_id | default('unknown') }},
+          at={{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}
+      tags:
+        - req:infra
+  roles:
+    - role: s3_bucket_provisioning
+  post_tasks:
+    - name: REQ-UNI-40 — Emit session-end audit record
+      ansible.builtin.debug:
+        msg: >-
+          Completed {{ spec_id }} v{{ spec_version }} —
+          bucket={{ s3_bucket_provisioning_bucket_name | default('unset') }},
+          at={{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}
+      tags:
+        - req:infra

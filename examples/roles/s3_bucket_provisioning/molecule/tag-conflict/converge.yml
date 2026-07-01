@@ -1,0 +1,70 @@
+---
+# Converge — tag-conflict scenario. Runs the role against the pre-seeded,
+# tag-conflicting bucket and EXPECTS failure via REQ-5's pre-flight check,
+# BEFORE any tag-modifying amazon.aws.s3_bucket call.
+- name: Converge — attempt run against a pre-existing bucket with conflicting tags
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spec_id: "AUTO-2026-0100"
+    s3_bucket_provisioning_bucket_name: "molecule-tagconflict-bucket"
+    s3_bucket_provisioning_aws_region: "us-east-1"
+    s3_bucket_provisioning_environment: "dev"
+    s3_bucket_provisioning_dry_run: false
+    s3_bucket_provisioning_created_by: "molecule-tagconflict-scenario"
+    # module_defaults is resolved before pre_tasks run, so the moto endpoint
+    # must be read here via a Jinja lookup rather than a pre_tasks set_fact.
+    s3_bucket_provisioning_moto_endpoint: >-
+      {{ lookup('ansible.builtin.file', '/tmp/s3_bucket_provisioning_molecule_tagconflict_moto_endpoint.txt') | trim }}
+  tags:
+    - "spec:AUTO-2026-0100"
+  module_defaults:
+    group/aws:
+      endpoint_url: "{{ s3_bucket_provisioning_moto_endpoint }}"
+      access_key: "molecule-test-fake-access-key"
+      secret_key: "molecule-test-fake-secret-key"
+      region: "us-east-1"
+
+  tasks:
+    - name: Apply the role and EXPECT failure (REQ-5 tag conflict)
+      block:
+        - ansible.builtin.include_role:
+            name: s3_bucket_provisioning
+        - ansible.builtin.set_fact:
+            s3_bucket_provisioning_role_refused: false
+      rescue:
+        - ansible.builtin.set_fact:
+            s3_bucket_provisioning_role_refused: true
+            s3_bucket_provisioning_refusal_message: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Independently confirm no tag-modifying s3_bucket call mutated the bucket
+      # If the role incorrectly proceeded past the REQ-5 pre-flight check, the
+      # creating/tagging amazon.aws.s3_bucket call would have overwritten
+      # 'team' and 'created_by' to the role's required values. Re-reading the
+      # bucket here and confirming the ORIGINAL conflicting values are still
+      # present is independent proof no modifying call was made — stronger
+      # than trusting only the role's own rescue-block message.
+      amazon.aws.s3_bucket_info:
+        name: "{{ s3_bucket_provisioning_bucket_name }}"
+        region: "{{ s3_bucket_provisioning_aws_region }}"
+        bucket_facts:
+          bucket_tagging: true
+      register: s3_bucket_provisioning_post_attempt_check
+
+    - name: Persist results for verify.yml
+      vars:
+        s3_bucket_provisioning_post_attempt_bucket: >-
+          {{ (s3_bucket_provisioning_post_attempt_check.buckets | default([]))
+             | selectattr('name', 'equalto', s3_bucket_provisioning_bucket_name)
+             | list | first | default({}) }}
+      ansible.builtin.copy:
+        content: |
+          {{ {
+            "refused": s3_bucket_provisioning_role_refused | default(false),
+            "message": s3_bucket_provisioning_refusal_message | default(""),
+            "post_attempt_team_tag": s3_bucket_provisioning_post_attempt_bucket.bucket_tagging.team | default(""),
+            "post_attempt_created_by_tag": s3_bucket_provisioning_post_attempt_bucket.bucket_tagging.created_by | default("")
+          } | to_json }}
+        dest: /tmp/s3_bucket_provisioning_molecule_tagconflict_result.json
+        mode: "0644"

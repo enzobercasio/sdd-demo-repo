@@ -1,0 +1,47 @@
+---
+# Molecule scenario: empty-inputs
+# Covers: REQ-6 (negative) for AUTO-2026-0100.
+#
+# This scenario deliberately does NOT start a moto mock server: REQ-6's
+# acceptance criterion is precisely that NO AWS API call is made when
+# bucket_name/aws_region are empty. If an AWS endpoint were reachable
+# (mocked or real) and the role incorrectly proceeded to call it, we want
+# that call to fail loudly (connection refused — no endpoint configured)
+# rather than silently succeed against a mock, which would mask a REQ-6
+# regression. See molecule.yml comments in ../default/ for the general
+# hermetic-suite fidelity notes; they do not apply here since this
+# scenario intentionally never reaches any AWS module call.
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+driver:
+  name: delegated
+platforms:
+  - name: localhost
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      callbacks_enabled: ansible.posix.profile_tasks
+  inventory:
+    host_vars:
+      localhost:
+        ansible_connection: local
+        # Force module execution into the SAME Python environment that is
+        # running ansible-playbook/molecule (see ../test-requirements.txt)
+        # rather than letting Ansible's interpreter auto-discovery pick a
+        # different system Python.
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  env:
+    ANSIBLE_ROLES_PATH: "../../.."
+scenario:
+  test_sequence:
+    - dependency
+    - syntax
+    - converge
+    - verify
+    - destroy
+verifier:
+  name: ansible

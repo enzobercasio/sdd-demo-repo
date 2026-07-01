@@ -1,0 +1,34 @@
+---
+# defaults/main.yml — examples/roles/s3_bucket_provisioning
+# Implements specs/AUTO-2026-0100-s3-bucket-provisioning.md §4 Inputs
+#
+# Source of truth for every variable is spec §4. Do not add variables here
+# that are not documented in the spec — the AAP survey and this file must
+# stay in lockstep (REQ-A2, BEST-PRACTICES-SPEC.md).
+
+# REQ-1 / REQ-6 — Name of the bucket to create. No safe default: required,
+# validated as non-empty before any AWS API call.
+s3_bucket_provisioning_bucket_name: ""
+
+# REQ-1 / REQ-6 — Region to create the bucket in. No safe default: required.
+s3_bucket_provisioning_aws_region: ""
+
+# REQ-2 — Target environment tag. This spec version targets dev only
+# (spec §2 Scope, §4 Inputs validation).
+s3_bucket_provisioning_environment: "dev"
+
+# REQ-1..REQ-5 — Preview-only switch. When true, no AWS API calls that
+# create or modify resources are made; read-only pre-flight checks still run
+# so the preview reflects real bucket state.
+s3_bucket_provisioning_dry_run: false
+
+# REQ-2 — Sourced automatically from the AAP job template context
+# (tower_job_template_name) per spec §4; used to populate the created_by tag.
+s3_bucket_provisioning_created_by: "{{ tower_job_template_name | default('unknown') }}"
+
+# REQ-2 / REQ-AWS-10 — Fixed tag values applied at bucket-creation time.
+# spec_id/managed_by/team are not runtime inputs — they are constants that
+# identify this automation, per TEAM-AWS-overrides.md REQ-AWS-10.
+s3_bucket_provisioning_spec_id: "AUTO-2026-0100"
+s3_bucket_provisioning_managed_by: "ansible"
+s3_bucket_provisioning_team: "aws"

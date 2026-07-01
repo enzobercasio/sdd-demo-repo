@@ -1,0 +1,49 @@
+---
+# Prepare — start the hermetic moto S3 mock server for this scenario.
+# See molecule.yml for the fidelity caveats of this mocked approach.
+- name: Prepare — start moto mock AWS server (default scenario)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spec_id: "AUTO-2026-0100"
+    s3_bucket_provisioning_molecule_state_file: "/tmp/s3_bucket_provisioning_molecule_default_moto.json"
+  tags:
+    - "spec:AUTO-2026-0100"
+  tasks:
+    - name: Ensure no stale moto server state file exists from a prior failed run
+      ansible.builtin.file:
+        path: "{{ s3_bucket_provisioning_molecule_state_file }}"
+        state: absent
+
+    - name: Start moto mock AWS server
+      ansible.builtin.command:
+        cmd: >-
+          python3 {{ playbook_dir }}/../moto_server_ctl.py start
+          {{ s3_bucket_provisioning_molecule_state_file }}
+      changed_when: true
+
+    - name: Read back moto server connection details
+      ansible.builtin.slurp:
+        src: "{{ s3_bucket_provisioning_molecule_state_file }}"
+      register: s3_bucket_provisioning_moto_state_raw
+
+    - name: Expose moto endpoint as a fact for converge/verify
+      ansible.builtin.set_fact:
+        s3_bucket_provisioning_moto_endpoint: >-
+          http://{{ (s3_bucket_provisioning_moto_state_raw.content | b64decode | from_json).host }}:{{
+          (s3_bucket_provisioning_moto_state_raw.content | b64decode | from_json).port }}
+        cacheable: true
+
+    - name: Persist the moto endpoint to a well-known fact file for converge/verify playbooks
+      ansible.builtin.copy:
+        content: "{{ s3_bucket_provisioning_moto_endpoint }}"
+        dest: /tmp/s3_bucket_provisioning_molecule_default_moto_endpoint.txt
+        mode: "0644"
+
+    - name: Report moto endpoint in use (hermetic mock, not real AWS)
+      ansible.builtin.debug:
+        msg: >-
+          HERMETIC MOCK: moto server for scenario 'default' listening at
+          {{ s3_bucket_provisioning_moto_endpoint }}. No real AWS API calls
+          will be made by this scenario.

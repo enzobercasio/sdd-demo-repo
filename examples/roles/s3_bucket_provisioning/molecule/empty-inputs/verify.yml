@@ -1,0 +1,53 @@
+---
+# Verify — empty-inputs scenario (REQ-6 negative case).
+- name: Verify REQ-6 — role refuses to run with missing inputs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load case 1 (empty bucket_name) result
+      ansible.builtin.slurp:
+        src: /tmp/s3_bucket_provisioning_molecule_empty_inputs_case1.json
+      register: s3_bucket_provisioning_case1_raw
+
+    - name: Load case 2 (empty aws_region) result
+      ansible.builtin.slurp:
+        src: /tmp/s3_bucket_provisioning_molecule_empty_inputs_case2.json
+      register: s3_bucket_provisioning_case2_raw
+
+    - name: Parse case results
+      ansible.builtin.set_fact:
+        s3_bucket_provisioning_case1: "{{ s3_bucket_provisioning_case1_raw.content | b64decode | from_json }}"
+        s3_bucket_provisioning_case2: "{{ s3_bucket_provisioning_case2_raw.content | b64decode | from_json }}"
+
+    - name: Verify REQ-6 (case 1) — role refuses to run with empty bucket_name, no AWS call made
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_case1.refused | bool
+          - "'s3_bucket_provisioning_bucket_name' in s3_bucket_provisioning_case1.message"
+        fail_msg: >-
+          REQ-6 violation (case: empty bucket_name): role did not refuse, or
+          the failure message did not identify the missing input. Got
+          refused={{ s3_bucket_provisioning_case1.refused }},
+          message='{{ s3_bucket_provisioning_case1.message }}'. See
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-6 / §5.
+        success_msg: "REQ-6 satisfied (empty bucket_name) — role correctly refused before any AWS API call"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-6"
+
+    - name: Verify REQ-6 (case 2) — role refuses to run with empty aws_region, no AWS call made
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_case2.refused | bool
+          - "'s3_bucket_provisioning_aws_region' in s3_bucket_provisioning_case2.message"
+        fail_msg: >-
+          REQ-6 violation (case: empty aws_region): role did not refuse, or
+          the failure message did not identify the missing input. Got
+          refused={{ s3_bucket_provisioning_case2.refused }},
+          message='{{ s3_bucket_provisioning_case2.message }}'. See
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-6 / §5.
+        success_msg: "REQ-6 satisfied (empty aws_region) — role correctly refused before any AWS API call"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-6"

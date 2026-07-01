@@ -1,0 +1,51 @@
+---
+# Verify — tag-conflict scenario (REQ-5 negative case).
+- name: Verify REQ-5 — role refuses to overwrite a pre-existing bucket with conflicting tags
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load converge result
+      ansible.builtin.slurp:
+        src: /tmp/s3_bucket_provisioning_molecule_tagconflict_result.json
+      register: s3_bucket_provisioning_result_raw
+
+    - name: Parse converge result
+      ansible.builtin.set_fact:
+        s3_bucket_provisioning_result: "{{ s3_bucket_provisioning_result_raw.content | b64decode | from_json }}"
+
+    - name: Verify REQ-5 — role refused before any tag-modifying API call
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_result.refused | bool
+          - "'conflict' in s3_bucket_provisioning_result.message | lower"
+        fail_msg: >-
+          REQ-5 violation: role did not refuse to run against a
+          pre-existing bucket with conflicting tags, or the failure message
+          did not identify a tag conflict. Got
+          refused={{ s3_bucket_provisioning_result.refused }},
+          message='{{ s3_bucket_provisioning_result.message }}'. See
+          specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-5 / §5.
+        success_msg: "REQ-5 satisfied — role correctly refused before any tag-modifying call"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-5"
+
+    - name: Verify REQ-5 — the pre-existing conflicting tags were NOT overwritten
+      # Independent proof (re-read after the converge attempt, in
+      # converge.yml) that no amazon.aws.s3_bucket tag-modifying call ever
+      # reached moto: the original conflicting values are still present.
+      ansible.builtin.assert:
+        that:
+          - s3_bucket_provisioning_result.post_attempt_team_tag == 'networking'
+          - s3_bucket_provisioning_result.post_attempt_created_by_tag == 'pre-existing-owner'
+        fail_msg: >-
+          REQ-5 violation: the bucket's original 'team'/'created_by' tags
+          were overwritten (got team='{{ s3_bucket_provisioning_result.post_attempt_team_tag }}',
+          created_by='{{ s3_bucket_provisioning_result.post_attempt_created_by_tag }}'),
+          proving a tag-modifying API call was made despite the conflict.
+          See specs/AUTO-2026-0100-s3-bucket-provisioning.md §3 REQ-5 / §6.
+        success_msg: "REQ-5 satisfied — pre-existing conflicting tags are untouched; no modifying call was made"
+      tags:
+        - "spec:AUTO-2026-0100"
+        - "req:REQ-5"
